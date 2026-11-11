@@ -19,7 +19,8 @@ Measurement Service so that regular head units can read it.
 - Onboard battery gauge when powered via batteries with configurable discharge curve (shows up as "left/2nd" on ANT+, "internal" over BLE)
 - Offset compensation (calibration) support with offset readback (tested on a Garmin Edge 1050)
 - Auto power-off feature. Press any button or use the onboard accelerometer (tilt or shake) to the wake up. Default: 10 minutes if "st,lsm6dsl-wakeup" compatible is available on I2C bus, 60 minutes if at least one button is present, else disabled.
-- Bluetooth Channel Sounding for 
+- Bluetooth Channel Sounding
+- Garmin Edge Remote emulation via ANT+ Control Profile (gated by CONFIG_ANT_CONTROL) and either onboard buttons or UGREEN LP998 Bluetooth Remote Coontrol
 - LED with dimmable brightness and automatic dimming after ~1m of activity.
 
 ## Requirements

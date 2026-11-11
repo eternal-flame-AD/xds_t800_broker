@@ -12,6 +12,8 @@ void on_subscribed_check_success(struct bt_conn *conn, uint8_t status,
   if (status != 0) {
     LOG_ERR("Subscribed check failed: %d", status);
     bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+  } else {
+    LOG_INF("Subscribed check success: %d", status);
   }
 }
 

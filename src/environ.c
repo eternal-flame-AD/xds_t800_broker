@@ -34,6 +34,7 @@ BT_GATT_SERVICE_DEFINE(ess_service, BT_GATT_PRIMARY_SERVICE(BT_UUID_ESS),
                                               gatt_read_temp_cb, NULL, NULL));
 
 void environ_set_temp(int16_t temp_c_centi) {
+  temp_c_centi += CONFIG_ENVIRON_TX_TEMP_OFFSET;
 #if CONFIG_ANT_ENVIRON_TX
   ant_environ_temp_set(&ant_profile_environ, temp_c_centi);
 #endif

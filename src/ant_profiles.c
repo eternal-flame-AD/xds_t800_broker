@@ -1,6 +1,7 @@
 #include "ant_profiles.h"
 #include "advertiser.h"
 #include "ant_bike_power.h"
+#include "ant_control.h"
 #include "central_t800.h"
 #include <ant_channel_config.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@ LOG_MODULE_REGISTER(ant_profiles, LOG_LEVEL_INF);
 
 struct ant_bike_power_s ant_profile_bike_power;
 struct ant_environ_s ant_profile_environ;
+struct ant_control_s ant_profile_control;
 
 ant_channel_config_t bpwr_channel_config = {
     .channel_number = 0,
@@ -42,8 +44,19 @@ ant_channel_config_t environ_channel_config = {
     .network_number = ANT_NETWORK_ANTPLUS,
 };
 
-ant_channel_config_t antplus_generic_slave0_config = {
+ant_channel_config_t control_channel_config = {
     .channel_number = 2,
+    .channel_type = 0,
+    .ext_assign = 0,
+    .rf_freq = 57,
+    .transmission_type = 0,
+    .device_type = 16,
+    .device_number = 0,
+    .channel_period = 8192,
+};
+
+ant_channel_config_t antplus_generic_slave0_config = {
+    .channel_number = 3,
     .channel_type = 0,
     .ext_assign = 0,
     .rf_freq = 57,
@@ -55,7 +68,7 @@ ant_channel_config_t antplus_generic_slave0_config = {
 };
 
 ant_channel_config_t antplus_generic_slave1_config = {
-    .channel_number = 3,
+    .channel_number = 4,
     .channel_type = 0,
     .ext_assign = 0,
     .rf_freq = 57,
@@ -74,6 +87,10 @@ int ant_profile_setup(void) {
 
   ant_environ_init(&ant_profile_environ);
 
+#if IS_ENABLED(CONFIG_ANT_CONTROL)
+  ant_control_init(&ant_profile_control, control_channel_config.channel_number);
+#endif // IS_ENABLED(CONFIG_ANT_CONTROL)
+
   err = ant_channel_init(&environ_channel_config);
   if (err) {
     LOG_ERR("ant_channel_init failed: %d", err);
@@ -85,6 +102,20 @@ int ant_profile_setup(void) {
     LOG_ERR("ant_channel_init failed: %d", err);
     return err;
   }
+
+  err = ant_channel_init(&control_channel_config);
+  if (err) {
+    LOG_ERR("ant_channel_init failed: %d", err);
+    return err;
+  }
+
+#if IS_ENABLED(CONFIG_ANT_CONTROL)
+  err = ant_channel_open(control_channel_config.channel_number);
+  if (err) {
+    LOG_ERR("ant_channel_open failed: %d", err);
+    return err;
+  }
+#endif // IS_ENABLED(CONFIG_ANT_CONTROL)
 
   return 0;
 }
@@ -143,6 +174,8 @@ int ant_profiles_set_device_number(uint32_t device_number, bool persist) {
     configs[i]->device_number = device_number_low;
   }
 
+  ant_profile_control.serial_number = device_number & 0xffff;
+
   err = bt_adv_set_device_number(device_number);
   if (err) {
     LOG_ERR("Failed to set device number (err %d), BLE name will not be "
@@ -150,6 +183,48 @@ int ant_profiles_set_device_number(uint32_t device_number, bool persist) {
             err);
     return err;
   }
+  return 0;
+}
+
+int ant_profiles_set_remote_device_number(uint32_t remote_device_number,
+                                          bool persist) {
+  int err;
+
+  uint8_t old_transmission_type = control_channel_config.transmission_type;
+  uint16_t old_device_number = control_channel_config.device_number;
+
+  if (remote_device_number != 0) {
+    control_channel_config.transmission_type =
+        0x05 | ((remote_device_number >> 16) << 4);
+    control_channel_config.device_number = remote_device_number & 0xffff;
+  } else {
+    control_channel_config.transmission_type = 0;
+    control_channel_config.device_number = 0;
+  }
+
+  if (persist &&
+      (old_transmission_type != control_channel_config.transmission_type ||
+       old_device_number != control_channel_config.device_number)) {
+
+    LOG_INF("Remote device number set to %d", remote_device_number);
+
+    if (remote_device_number == 0) {
+      err = settings_delete(SETTINGS_ANT_SUBTREE
+                            "/" SETTINGS_ANT_REMOTE_DEVICE_NUMBER_SEGMENT);
+      if (err != 0) {
+        return err;
+      }
+    } else {
+      uint32_t remote_device_number_be = sys_cpu_to_be32(remote_device_number);
+      err = settings_save_one(
+          SETTINGS_ANT_SUBTREE "/" SETTINGS_ANT_REMOTE_DEVICE_NUMBER_SEGMENT,
+          &remote_device_number_be, sizeof(remote_device_number_be));
+      if (err != 0) {
+        return err;
+      }
+    }
+  }
+
   return 0;
 }
 
@@ -169,6 +244,26 @@ static int ant_settings_set(const char *name, size_t len,
       device_number = sys_be32_to_cpu(device_number);
       if (0 == ant_profiles_set_device_number(device_number, false)) {
         LOG_INF("Device number set to %d from settings", device_number);
+      };
+      return 0;
+    }
+    return rc;
+  }
+
+  if (settings_name_steq(name, SETTINGS_ANT_REMOTE_DEVICE_NUMBER_SEGMENT,
+                         &next) &&
+      !next) {
+    uint32_t remote_device_number;
+    if (len != sizeof(remote_device_number)) {
+      return -EINVAL;
+    }
+    rc = read_cb(cb_arg, &remote_device_number, sizeof(remote_device_number));
+    if (rc >= 0) {
+      remote_device_number = sys_be32_to_cpu(remote_device_number);
+      if (0 ==
+          ant_profiles_set_remote_device_number(remote_device_number, false)) {
+        LOG_INF("Remote device number set to %d from settings",
+                remote_device_number);
       };
       return 0;
     }

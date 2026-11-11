@@ -94,12 +94,20 @@ target_sources_ifdef(CONFIG_USE_RF_SW_CTL app PRIVATE
   src/shell_rfsw.c
 )
 
+target_sources_ifdef(CONFIG_CENTRAL_REMOTE_UGREEN app PRIVATE
+  src/central_remote_ugreen.c
+)
+
 target_sources_ifdef(CONFIG_ANT app PRIVATE
   src/ant_profiles.c
   src/ant_bike_power.c
   src/ant_environ.c
   src/shell_ant_slave.c
   src/shell_ant_master.c
+)
+
+target_sources_ifdef(CONFIG_ANT_CONTROL app PRIVATE
+  src/ant_control.c
 )
 
 target_sources_ifdef(CONFIG_HAS_ENVIRON_TX_TEMP app PRIVATE

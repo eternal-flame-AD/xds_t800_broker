@@ -20,6 +20,13 @@ menu "Private device drivers"
 endmenu
 
 menu "Central connection settings"
+	config CENTRAL_REMOTE_UGREEN
+		bool "Use UGREEN remote as central"
+		depends on ANT
+		depends on ANT_CONTROL
+		help
+		  When enabled, the device will connect to a UGREEN remote control and relay commands via ANT+
+
 	config PROXIMITY_PAIR_RSSI
 		int "Proximity pairing RSSI threshold"
 		# the ceramic antenna is not as good as inverted F setups on larger board
@@ -67,6 +74,11 @@ menu "Data source and conditioning"
 		select HAS_ENVIRON_TX_TEMP
 		depends on USE_IMU_ST_LSM6DSL
 	endchoice
+
+	config ENVIRON_TX_TEMP_OFFSET
+		int "Temperature offset in 0.01°C"
+		depends on HAS_ENVIRON_TX_TEMP
+		default 0
 
 	config ENVIRON_TX_TEMP_AUTHEN
 		bool "Require authentication for temperature reading"
@@ -164,6 +176,37 @@ menu "ANT+ information"
 		bool "Enable Environment (temperature) transmission"
 		default y
 		depends on HAS_ENVIRON_TX_TEMP
+	
+	config ANT_CONTROL
+		bool "Enable ANT+ control"
+		help
+		  When enabled, the device will act as an ANT+ remote control
+	
+	config ANT_CONTROL_CMD_LEFT
+		int "Command value for remote control left button"
+		depends on ANT_CONTROL
+		default 0
+		range 0 65535
+	
+	config ANT_CONTROL_CMD_RIGHT
+		int "Command value for remote control right button"
+		depends on ANT_CONTROL
+		default 1
+		range 0 65535
+
+	
+	config ANT_CONTROL_CMD_UP
+		int "Command value for remote control up button"
+		depends on ANT_CONTROL
+		default 0
+		range 0 65535
+
+	config ANT_CONTROL_CMD_DOWN
+		int "Command value for remote control down button"
+		depends on ANT_CONTROL
+		default 1
+		range 0 65535
+
 
 	config ANT_HW_VERSION
 		int "Hardware revision"

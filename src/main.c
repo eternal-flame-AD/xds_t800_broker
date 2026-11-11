@@ -187,6 +187,9 @@ static void btn_handler_fn(uint32_t button_state, uint32_t has_changed) {
       uint32_t duration = now - last_button_press_time;
       if (duration < 500) {
         led_brightness_next();
+#if IS_ENABLED(CONFIG_ANT_CONTROL)
+        ant_control_send_button(&ant_profile_control, REMOTE_BUTTON_OK);
+#endif // IS_ENABLED(CONFIG_ANT_CONTROL)
         k_work_cancel_delayable(&start_pairing_mode_work);
       }
     }
@@ -585,6 +588,11 @@ static void ant_evt_handler(ant_evt_t *p_ant_evt) {
     return;
   } else if (p_ant_evt->channel == environ_channel_config.channel_number) {
     ant_environ_evt_handler(p_ant_evt, &ant_profile_environ);
+    return;
+  } else if (p_ant_evt->channel == control_channel_config.channel_number) {
+#if IS_ENABLED(CONFIG_ANT_CONTROL)
+    ant_control_evt_handler(p_ant_evt, &ant_profile_control);
+#endif
     return;
   } else if (p_ant_evt->channel ==
                  antplus_generic_slave0_config.channel_number ||

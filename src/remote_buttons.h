@@ -1,0 +1,11 @@
+#pragma once
+
+enum remote_buttons {
+  REMOTE_BUTTON_UP = 0,
+  REMOTE_BUTTON_DOWN = 1,
+  REMOTE_BUTTON_LEFT = 2,
+  REMOTE_BUTTON_RIGHT = 3,
+  REMOTE_BUTTON_OK = 4,
+  REMOTE_BUTTON_PREV = 5,
+  REMOTE_BUTTON_NEXT = 6,
+};
