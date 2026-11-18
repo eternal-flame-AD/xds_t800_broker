@@ -16,7 +16,7 @@ LOG_MODULE_REGISTER(leds, LOG_LEVEL_INF);
 #define SETTINGS_LED_SUBTREE "led"
 #define SETTINGS_LED_BRIGHTNESS_SEGMENT "brightness"
 
-const uint8_t brightness_options[] = {100, 75, 50, 4};
+const uint8_t brightness_options[] = {100, 50, 25, 4};
 
 static uint8_t brightness_index = 2;
 
