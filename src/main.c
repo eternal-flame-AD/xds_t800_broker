@@ -35,6 +35,7 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/led.h>
+#include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
@@ -165,36 +166,20 @@ static struct bt_gatt_exchange_params mtu_exchange_params = {
     .func = mtu_exchange_func,
 };
 
-int64_t last_button_press_time = 0;
-
-static void start_pairing_mode_work_handler(struct k_work *work) {
-  scan_enter_pairing_mode(NULL);
-}
-
-K_WORK_DELAYABLE_DEFINE(start_pairing_mode_work,
-                        start_pairing_mode_work_handler);
-
-static void btn_handler_fn(uint32_t button_state, uint32_t has_changed) {
-  button_state &= 1;
-  has_changed &= 1;
-  LOG_INF("Button state: %d, has_changed: %d", button_state, has_changed);
-  if (has_changed) {
-    if (button_state) {
-      last_button_press_time = k_uptime_get();
-      k_work_reschedule(&start_pairing_mode_work, K_SECONDS(3));
-    } else {
-      int64_t now = k_uptime_get();
-      uint32_t duration = now - last_button_press_time;
-      if (duration < 500) {
-        led_brightness_next();
+static void input_callback(struct input_event *evt, void *ctx) {
+  if (evt->type == INPUT_EV_KEY) {
+    if (evt->code == INPUT_KEY_A && !evt->value) {
+      led_brightness_next();
 #if IS_ENABLED(CONFIG_ANT_CONTROL)
-        ant_control_send_button(&ant_profile_control, REMOTE_BUTTON_OK);
+      ant_control_send_button(&ant_profile_control, REMOTE_BUTTON_OK);
 #endif // IS_ENABLED(CONFIG_ANT_CONTROL)
-        k_work_cancel_delayable(&start_pairing_mode_work);
-      }
+    } else if (evt->code == INPUT_KEY_B && !evt->value) {
+      scan_enter_pairing_mode(NULL);
     }
   }
 }
+
+INPUT_CALLBACK_DEFINE(NULL, input_callback, NULL);
 
 uint8_t bt_gatt_discover_cb(struct bt_conn *conn,
                             const struct bt_gatt_attr *attr,
@@ -679,12 +664,6 @@ int main_loop(void) {
   err = battery_gauge_setup();
   if (err) {
     LOG_ERR("Failed to setup battery gauge: %d", err);
-  }
-
-  err = dk_buttons_init(btn_handler_fn);
-  if (err) {
-    LOG_ERR("Buttons init failed (err %d)", err);
-    return err;
   }
 
 #if IS_ENABLED(CONFIG_ANT)

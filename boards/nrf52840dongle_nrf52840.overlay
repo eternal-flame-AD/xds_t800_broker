@@ -20,8 +20,17 @@
 			label = "Self Reset";
 		};
 	};
-};
 
+	longpress {
+		compatible = "zephyr,input-longpress";
+
+		status = "okay";
+		input-codes = <INPUT_KEY_0>;
+		short-codes = <INPUT_KEY_A>;
+		long-codes = <INPUT_KEY_B>;
+		long-delay-ms = <2000>;
+	};
+};
 
 &adc {
 	#address-cells = <1>;
