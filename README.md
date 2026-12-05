@@ -49,6 +49,12 @@ Left-to-right:
 
   Requires an external lithium battery connected by wires (SMT). Use `prj_18650.conf` to override the battery gauge.
 
+- Polished look with premade enclosure: SEEED IoT Button
+
+  This is a battery and enclosure included solution, although it lacks ANT+ support.
+
+  Contains a built-in Lithium battery. Use `prj_18650.conf` to override the battery gauge.
+
 Power banks or OTG cables are not recommended: most will shut off under light load, and the battery gauge will not work.
 
 ## Power consumption
@@ -72,11 +78,12 @@ cell count and discharge curve. The defaults are tuned for three Ni-MH cells.
 
 ### Development
 
-- nRF Connect SDK (NCS) v3.2.4 or higher.
+- Zephyr or nRF Connect SDK (NCS) v3.2.4 or higher.
 - nRF52840 Dongle or any compatible nRF52 board with the necessary peripherals defined (such as 52840 DK).
 
 For builds with ANT+ support:
 
+- Only nRF Connect SDK is supported.
 - ANT SDK module cloned under the NCS tree (`<NCS>/ant`). The SDK module must be compatible with the SDK per their release notes (exactly v3.2.4 as of 2026), otherwise you might experience radio silence!
 
 ## Configuration layers
@@ -86,7 +93,6 @@ touch the fixed feature list:
 
 - `prj.conf` — Required subsystem and feature selections. You generally do not
   edit this.
-- `prj_ant.conf` - Optional feature selections to enable ANT+ support.
 - `prj_cs.conf` - Optional feature selections for Bluetooth 6 Channel Sounding on nRF54 series.
 - `Kconfig.defconfig` — Factory defaults for upstream Kconfig symbols such as the
   Bluetooth device name.
@@ -104,8 +110,9 @@ mkdir build
 west build --build-dir build \
   --board nrf52840dongle/nrf52840 \
   --sysbuild -- \
-  -DCONF_FILE="prj.conf;prj_ant.conf" \
+  -DCONF_FILE="prj.conf" \
   -DEXTRA_CONF_FILE="local.conf" \
+  -DCONFIG_ANT_EVALUATION_KEY=y \
   -DDTC_OVERLAY_FILE=boards/nrf52840dongle_nrf52840.overlay
 ```
 

@@ -82,6 +82,7 @@ target_sources(app PRIVATE
   src/poweroff.c
   src/crank_sim.c
   src/cdc_acm_serial.c
+  src/nus.c
   src/main.c
   ${CENTRAL_SOURCES}
 )

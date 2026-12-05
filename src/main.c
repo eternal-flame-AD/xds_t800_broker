@@ -3,29 +3,6 @@
 #include <stdint.h>
 #include <sys/errno.h>
 
-#include <bluetooth/gatt_dm.h>
-#include <shell/shell_bt_nus.h>
-
-#if IS_ENABLED(CONFIG_ANT)
-#include "ant_profiles.h"
-#include "shell_ant_slave.h"
-#include <ant_init.h>
-#include <ant_key_manager.h>
-#endif
-
-#if IS_ENABLED(CONFIG_SENSOR)
-#include <zephyr/drivers/sensor.h>
-#endif
-
-#if IS_ENABLED(CONFIG_BT_CHANNEL_SOUNDING)
-#include <bluetooth/services/ras.h>
-#include <zephyr/bluetooth/cs.h>
-#endif
-
-#if IS_ENABLED(CONFIG_HAS_ENVIRON_TX_TEMP)
-#include "environ.h"
-#endif
-
 #include <zephyr/bluetooth/assigned_numbers.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
@@ -46,8 +23,6 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/toolchain.h>
 
-#include <dk_buttons_and_leds.h>
-
 #include "advertiser.h"
 #include "battery_gauge.h"
 #include "cdc_acm_serial.h"
@@ -56,8 +31,34 @@
 #include "gatt_battery.h"
 #include "leds.h"
 
+#include "nus.h"
+
 #if IS_ENABLED(CONFIG_USE_IMU_ST_LSM6DSL)
 #include "lsm6dsl.h"
+#endif
+
+#if IS_ENABLED(CONFIG_SHELL_BT_NUS)
+#include <shell/shell_bt_nus.h>
+#endif
+
+#if IS_ENABLED(CONFIG_ANT)
+#include "ant_profiles.h"
+#include "shell_ant_slave.h"
+#include <ant_init.h>
+#include <ant_key_manager.h>
+#endif
+
+#if IS_ENABLED(CONFIG_SENSOR)
+#include <zephyr/drivers/sensor.h>
+#endif
+
+#if IS_ENABLED(CONFIG_BT_CHANNEL_SOUNDING)
+#include <bluetooth/services/ras.h>
+#include <zephyr/bluetooth/cs.h>
+#endif
+
+#if IS_ENABLED(CONFIG_HAS_ENVIRON_TX_TEMP)
+#include "environ.h"
 #endif
 
 #include "poweroff.h"
@@ -85,7 +86,6 @@ const struct led_dt_spec vcc_poweroff_pin =
 #endif
 
 static uint8_t connection_attempt_count = 0;
-const static struct bt_gatt_dm_cb discovery_cb;
 
 // some board variants of the XIAO nrf54L15 does not have this.
 // so we need to catch and change behavior
@@ -181,88 +181,101 @@ static void input_callback(struct input_event *evt, void *ctx) {
 
 INPUT_CALLBACK_DEFINE(NULL, input_callback, NULL);
 
-uint8_t bt_gatt_discover_cb(struct bt_conn *conn,
-                            const struct bt_gatt_attr *attr,
-                            struct bt_gatt_discover_params *params);
-
-static void discovery_completed_cb(struct bt_gatt_dm *dm, void *context) {
-  int err;
-
-  LOG_INF("The discovery procedure succeeded");
-
-  struct central_profile_instance *instance =
-      (struct central_profile_instance *)context;
-
-  bt_gatt_dm_data_print(dm);
-
-  struct bt_conn *conn = bt_gatt_dm_conn_get(dm);
-
-  err = instance->profile->on_discovery(dm);
-  if (err) {
-    LOG_ERR("Discovery procedure failed (err %d)", err);
-    bt_gatt_dm_data_release(dm);
-    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-    return;
-  }
-
-  err = bt_gatt_dm_data_release(dm);
-  if (err && err != -EALREADY) {
-    LOG_ERR("Could not release the discovery data (err %d)", err);
-  }
-
-  bt_gatt_dm_continue(dm, context);
-}
-
-static void discovery_not_found_cb(struct bt_conn *conn, void *context) {
+static uint8_t
+bt_gatt_discover_chrc_cb(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                         struct bt_gatt_discover_params *params) {
   struct central_profile_instance *instance =
       central_profile_instance_get(conn);
   if (!instance) {
-    LOG_ERR("No instance found for connection");
-    return;
+    return BT_GATT_ITER_STOP;
   }
-  instance->next_service_uuid++;
 
-  if (*instance->next_service_uuid != NULL) {
-    LOG_INF("Starting discovery procedure for next service");
-    int err = bt_gatt_dm_start(conn, *instance->next_service_uuid,
-                               &discovery_cb, context);
-    if (err) {
-      LOG_ERR("Could not start the discovery procedure (err %d)", err);
-    }
-  } else {
-    LOG_INF("End of discovery procedure");
-    connection_attempt_count = 0;
-    if (!instance->is_registered) {
-      const bt_addr_le_t *dst = bt_conn_get_dst(conn);
-      bt_addr_le_copy(&instance->known_peer, dst);
-      char name_buf[64];
-      if (snprintf(name_buf, sizeof(name_buf), "%s%c%s",
-                   BT_CENTRAL_KNOWN_PEER_SETTINGS_SUBTREE,
-                   SETTINGS_NAME_SEPARATOR, instance->profile->name) > 0) {
-        int err = settings_save_one(name_buf, dst, sizeof(*dst));
-        if (err) {
-          LOG_ERR("Failed to save known peer (err %d)", err);
-        }
+  const struct bt_gatt_service_val tmp_svc_val = {
+      .uuid = *instance->next_service_uuid,
+      .end_handle = instance->discover_params.end_handle,
+  };
+
+  int err = instance->profile->on_discover_chrc(
+      conn, &tmp_svc_val,
+      attr ? (const struct bt_gatt_chrc *)attr->user_data : NULL);
+  if (err) {
+    LOG_ERR("Characteristic discovery callback failed (err %d)", err);
+    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    return BT_GATT_ITER_STOP;
+  }
+
+  if (!attr) {
+    instance->next_service_uuid++;
+
+    if (*instance->next_service_uuid != NULL) {
+      LOG_INF("Starting discovery procedure for next service");
+      instance->discover_params.uuid = *instance->next_service_uuid;
+      err = bt_gatt_discover(conn, &instance->discover_params);
+      if (err) {
+        LOG_ERR("Could not start the discovery procedure (err %d)", err);
+        bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        return BT_GATT_ITER_STOP;
       }
-      instance->profile->on_connected(conn);
-      instance->is_registered = true;
+    } else {
+      LOG_INF("End of discovery procedure");
+      connection_attempt_count = 0;
+      if (!instance->is_registered) {
+        const bt_addr_le_t *dst = bt_conn_get_dst(conn);
+        bt_addr_le_copy(&instance->known_peer, dst);
+        char name_buf[64];
+        if (snprintf(name_buf, sizeof(name_buf), "%s%c%s",
+                     BT_CENTRAL_KNOWN_PEER_SETTINGS_SUBTREE,
+                     SETTINGS_NAME_SEPARATOR, instance->profile->name) > 0) {
+          int err = settings_save_one(name_buf, dst, sizeof(*dst));
+          if (err) {
+            LOG_ERR("Failed to save known peer (err %d)", err);
+          }
+        }
+        instance->profile->on_connected(conn);
+        instance->is_registered = true;
+      }
+      // restart scanning for other profiles if needed
+      scan_start(true);
     }
-    // restart scanning for other profiles if needed
-    scan_start(true);
+    return BT_GATT_ITER_STOP;
   }
+
+  return BT_GATT_ITER_CONTINUE;
 }
 
-static void discovery_error_found_cb(struct bt_conn *conn, int err,
-                                     void *context) {
-  LOG_ERR("Discovery procedure failed with %d, disconnecting", err);
-  bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-  scan_start(true);
-}
+static uint8_t bt_gatt_discover_svc_cb(struct bt_conn *conn,
+                                       const struct bt_gatt_attr *attr,
+                                       struct bt_gatt_discover_params *params) {
+  struct central_profile_instance *instance =
+      central_profile_instance_get(conn);
+  if (!instance) {
+    return BT_GATT_ITER_STOP;
+  }
 
-const static struct bt_gatt_dm_cb discovery_cb = {
-    .completed = discovery_completed_cb,
-    .service_not_found = discovery_not_found_cb,
-    .error_found = discovery_error_found_cb};
+  if (!attr) {
+    LOG_ERR("Service discovery incomplete: one or more services not found");
+    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    return BT_GATT_ITER_STOP;
+  }
+
+  const struct bt_gatt_service_val *svc = attr->user_data;
+
+  instance->discover_params.uuid = NULL;
+  instance->discover_params_chrc.uuid = NULL;
+  instance->discover_params_chrc.func = bt_gatt_discover_chrc_cb;
+  instance->discover_params_chrc.start_handle = attr->handle + 1;
+  instance->discover_params_chrc.end_handle = svc->end_handle;
+  instance->discover_params_chrc.type = BT_GATT_DISCOVER_CHARACTERISTIC;
+
+  int err = bt_gatt_discover(conn, &instance->discover_params_chrc);
+  if (err) {
+    LOG_ERR("Could not start characteristic discovery (err %d)", err);
+    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    return BT_GATT_ITER_STOP;
+  }
+
+  return BT_GATT_ITER_STOP;
+}
 
 static void auth_cancel(struct bt_conn *conn) {
   char addr[BT_ADDR_LE_STR_LEN];
@@ -324,7 +337,9 @@ static struct bt_conn_auth_info_cb conn_auth_info_callbacks = {
     .pairing_complete = pairing_complete,
     .pairing_failed = pairing_failed};
 
+#if IS_ENABLED(CONFIG_SHELL_BT_NUS)
 static struct bt_conn *nus_conn = NULL;
+#endif
 
 static void on_connected(struct bt_conn *conn, uint8_t conn_err) {
   int err;
@@ -388,8 +403,13 @@ static void on_connected(struct bt_conn *conn, uint8_t conn_err) {
       LOG_ERR("bt_conn_le_phy_update() returned %d", err);
     }
 
-    err = bt_gatt_dm_start(conn, *instance->next_service_uuid, &discovery_cb,
-                           (void *)instance);
+    instance->discover_params.uuid = *instance->next_service_uuid;
+    instance->discover_params.func = bt_gatt_discover_svc_cb;
+    instance->discover_params.start_handle = 0x0001;
+    instance->discover_params.end_handle = 0xffff;
+    instance->discover_params.type = BT_GATT_DISCOVER_PRIMARY;
+
+    err = bt_gatt_discover(conn, &instance->discover_params);
     if (err) {
       LOG_ERR("Could not start the discovery procedure, disconnecting (err %d)",
               err);
@@ -451,9 +471,11 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
   } else if (conn_info.role == BT_CONN_ROLE_CENTRAL) {
     bt_conn_unref(conn);
   } else {
+#if IS_ENABLED(CONFIG_SHELL_BT_NUS)
     if (atomic_ptr_cas((void **)&nus_conn, (void *)conn, NULL)) {
       shell_bt_nus_disable();
     }
+#endif
   }
 }
 
@@ -469,9 +491,11 @@ static void on_security_changed(struct bt_conn *conn, bt_security_t level,
   if (!err) {
     LOG_INF("Security changed: %s level %u", addr, level);
     if (conn_info.role == BT_CONN_ROLE_PERIPHERAL && level == BT_SECURITY_L4) {
+#if IS_ENABLED(CONFIG_SHELL_BT_NUS)
       if (atomic_ptr_cas((void **)&nus_conn, NULL, (void *)conn)) {
         shell_bt_nus_enable(conn);
       }
+#endif
 #if IS_ENABLED(CONFIG_BT_CHANNEL_SOUNDING)
       const struct bt_le_cs_set_default_settings_param default_settings = {
           .enable_initiator_role = false,
@@ -692,11 +716,13 @@ int main_loop(void) {
 #endif // IS_ENABLED(CONFIG_ANT_ENVIRON_TX) &&
        // IS_ENABLED(CONFIG_ENVIRON_TX_TEMP_ST_LSM6DSL)
 
+#if IS_ENABLED(CONFIG_SHELL_BT_NUS)
   err = shell_bt_nus_init();
   if (err) {
     LOG_ERR("Shell BT NUS init failed (err %d)", err);
     return err;
   }
+#endif
 
   err = bt_conn_auth_cb_register(&auth_callbacks);
   if (err) {
@@ -708,6 +734,11 @@ int main_loop(void) {
   if (err) {
     LOG_ERR("Failed to register authorization info callbacks.");
     return err;
+  }
+
+  err = nus_init();
+  if (err) {
+    LOG_ERR("NUS init failed (err %d)", err);
   }
 
   err = bt_setup();

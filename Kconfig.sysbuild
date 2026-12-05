@@ -5,12 +5,15 @@
 #
 
 config PARTITION_MANAGER
+	bool
 	default n if !BOARD_IS_NON_SECURE
 
 config NRF_DEFAULT_IPC_RADIO
+	bool
 	default y
 
 config NETCORE_IPC_RADIO_BT_HCI_IPC
+	bool
 	default y
 
 config REMOTE_BOARD

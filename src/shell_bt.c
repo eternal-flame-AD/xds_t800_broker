@@ -1,7 +1,6 @@
 #include "advertiser.h"
 #include "central_profile.h"
 #include "scanner.h"
-#include <sdc_hci_cmd_status_params.h>
 #include <sys/errno.h>
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/bluetooth.h>
@@ -9,6 +8,10 @@
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/shell/shell.h>
+
+#if IS_ENABLED(CONFIG_BT_LL_SOFTDEVICE)
+#include <sdc_hci_cmd_status_params.h>
+#endif
 
 LOG_MODULE_REGISTER(shell_bt, LOG_LEVEL_INF);
 
@@ -103,6 +106,7 @@ static int shell_bt_cmd_handler(const struct shell *shell, size_t argc,
         bt_conn_unref(conn);
         continue;
       }
+#if IS_ENABLED(CONFIG_BT_LL_SOFTDEVICE)
       sdc_hci_cmd_sp_read_rssi_t params = {
           .handle = handle,
       };
@@ -113,6 +117,7 @@ static int shell_bt_cmd_handler(const struct shell *shell, size_t argc,
       } else {
         shell_print(shell, "  RSSI: %d dBm", return_params.rssi);
       }
+#endif
       bt_conn_unref(conn);
     } else {
       shell_print(shell, "  Scanning");

@@ -258,9 +258,14 @@ static void calibration_write_cb(struct bt_conn *conn, uint8_t err,
   LOG_INF("Calibration write successful");
 }
 
-static struct bt_gatt_subscribe_params cpm_sub_params = {0};
-static struct bt_gatt_subscribe_params sc_cp_sub_params = {0};
-static struct bt_gatt_subscribe_params battery_level_sub_params = {0};
+static struct gatt_subscriber subscribers[] = {
+    {0},
+    {0},
+    {0},
+};
+#define SUBCRIBER_BATTERY_LEVEL 0
+#define SUBCRIBER_CPM 1
+#define SUBCRIBER_SC_CP 2
 
 int central_t800_offset_compensation_start(void) {
   if (!central_conn || !calibration_write_params.handle) {
@@ -519,144 +524,76 @@ bt_gatt_notify_func_cps_cpm(struct bt_conn *conn,
   return BT_GATT_ITER_CONTINUE;
 }
 
-static int on_discovery(struct bt_gatt_dm *dm) {
-  LOG_INF("on_discovery");
-  int err;
+static int on_discover_chrc(struct bt_conn *conn,
+                            const struct bt_gatt_service_val *svc,
+                            const struct bt_gatt_chrc *chrc) {
+  const uint16_t end_handle = chrc ? chrc->value_handle : svc->end_handle;
+  int err = 0;
+  for (size_t i = 0; i < ARRAY_SIZE(subscribers); i++) {
+    if (subscribers[i].status == GATT_SUBSCRIBE_READY) {
+      gatt_subscriber_subscribe(conn, &subscribers[i], end_handle);
+    }
+  }
+  if (!chrc) {
+    if (0 == bt_uuid_cmp(svc->uuid, BT_UUID_MESH_PROXY)) {
+      if (subscribers[SUBCRIBER_CPM].status != GATT_SUBSCRIBE_SUBMITTED) {
+        LOG_ERR("CPS CPM characteristic not found");
+        err = -EINVAL;
+      } else if (subscribers[SUBCRIBER_SC_CP].status !=
+                 GATT_SUBSCRIBE_SUBMITTED) {
+        LOG_ERR("SC Control Point characteristic not found");
+        err = -EINVAL;
+      }
+    }
+    return err;
+  }
+  if (0 == bt_uuid_cmp(svc->uuid, BT_UUID_DIS)) {
+    if (0 == bt_uuid_cmp(chrc->uuid, BT_UUID_DIS_SERIAL_NUMBER)) {
+      LOG_INF("Serial number characteristic found");
 
-  struct bt_gatt_service_val *service_val =
-      bt_gatt_dm_attr_service_val(bt_gatt_dm_service_get(dm));
-
-  struct bt_conn *conn = bt_gatt_dm_conn_get(dm);
-
-  if (0 == bt_uuid_cmp(service_val->uuid, BT_UUID_DIS)) {
-    LOG_INF("DIS service found");
-
-    const struct bt_gatt_dm_attr *attr_dis_serial_number =
-        bt_gatt_dm_char_by_uuid(dm, BT_UUID_DIS_SERIAL_NUMBER);
-    if (!attr_dis_serial_number) {
-      LOG_WRN("DIS serial number characteristic not found");
-    } else {
-      dis_serial_number_read_params.single.handle =
-          bt_gatt_dm_attr_chrc_val(attr_dis_serial_number)->value_handle;
+      dis_serial_number_read_params.single.handle = chrc->value_handle;
       err = bt_gatt_read(conn, &dis_serial_number_read_params);
       if (err) {
-        LOG_WRN("Failed to read DIS serial number: %d", err);
+        LOG_ERR("Failed to read serial number characteristic (err %d)", err);
       }
-    }
+      err = 0; // not fatal
+    } else if (0 == bt_uuid_cmp(chrc->uuid, BT_UUID_DIS_SOFTWARE_REVISION)) {
+      LOG_INF("Firmware revision characteristic found");
 
-    const struct bt_gatt_dm_attr *attr_dis_software_revision =
-        bt_gatt_dm_char_by_uuid(dm, BT_UUID_DIS_SOFTWARE_REVISION);
-    if (!attr_dis_software_revision) {
-      LOG_WRN("DIS software revision characteristic not found");
-    } else {
-      dis_software_revision_read_params.single.handle =
-          bt_gatt_dm_attr_chrc_val(attr_dis_software_revision)->value_handle;
+      dis_software_revision_read_params.single.handle = chrc->value_handle;
       err = bt_gatt_read(conn, &dis_software_revision_read_params);
-    }
-
-  } else if (0 == bt_uuid_cmp(service_val->uuid, BT_UUID_MESH_PROXY)) {
-
-    const struct bt_gatt_dm_attr *attr_cpm =
-        bt_gatt_dm_char_by_uuid(dm, BT_UUID_GATT_CPS_CPM);
-    if (!attr_cpm) {
-      LOG_ERR("CPM characteristic not found");
-      bt_gatt_dm_data_release(dm);
-      bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-      return -EINVAL;
-    }
-
-    const struct bt_gatt_dm_attr *attr_com_ccc =
-        bt_gatt_dm_desc_by_uuid(dm, attr_cpm, BT_UUID_GATT_CCC);
-    if (!attr_com_ccc) {
-      LOG_ERR("COM CCC descriptor not found");
-      bt_gatt_dm_data_release(dm);
-      bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-      return -EINVAL;
-    }
-
-    LOG_INF("Subscribing to CPM characteristic: %d, COM CCC descriptor: %d",
-            attr_cpm->handle, attr_com_ccc->handle);
-
-    last_power = UINT16_MAX; // first sample is not clipped
-    cpm_sub_params.ccc_handle = attr_com_ccc->handle;
-    cpm_sub_params.value_handle =
-        bt_gatt_dm_attr_chrc_val(attr_cpm)->value_handle;
-    cpm_sub_params.notify = bt_gatt_notify_func_cps_cpm;
-    cpm_sub_params.subscribe = on_subscribed_check_success;
-    cpm_sub_params.value = BT_GATT_CCC_NOTIFY;
-    err = bt_gatt_subscribe(conn, &cpm_sub_params);
-    if (err && err != -EALREADY) {
-      LOG_ERR("Failed to subscribe to characteristic (err %d)", err);
-      bt_gatt_dm_data_release(dm);
-      bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-      return -EINVAL;
-    }
-
-    const struct bt_gatt_dm_attr *attr_internals =
-        bt_gatt_dm_char_by_uuid(dm, BT_UUID_SENSOR_LOCATION);
-    if (attr_internals) {
-      internals_read_params.single.handle =
-          bt_gatt_dm_attr_chrc_val(attr_internals)->value_handle;
-    }
-
-    const struct bt_gatt_dm_attr *attr_com_sc_cp =
-        bt_gatt_dm_char_by_uuid(dm, BT_UUID_SC_CONTROL_POINT);
-
-    if (attr_com_sc_cp) {
-      const struct bt_gatt_dm_attr *attr_com_sc_cp_ccc =
-          bt_gatt_dm_desc_by_uuid(dm, attr_com_sc_cp, BT_UUID_GATT_CCC);
-
-      if (attr_com_sc_cp_ccc) {
-        sc_cp_sub_params.ccc_handle = attr_com_sc_cp_ccc->handle;
-        sc_cp_sub_params.value_handle =
-            bt_gatt_dm_attr_chrc_val(attr_com_sc_cp)->value_handle;
-        sc_cp_sub_params.notify = bt_gatt_notify_func_sc_cp;
-        sc_cp_sub_params.subscribe = on_subscribed_check_success;
-        sc_cp_sub_params.value = BT_GATT_CCC_INDICATE;
-        err = bt_gatt_subscribe(conn, &sc_cp_sub_params);
-        if (err && err != -EALREADY) {
-          LOG_ERR("Failed to subscribe to characteristic (err %d)", err);
-        } else {
-          calibration_write_params.handle =
-              bt_gatt_dm_attr_chrc_val(attr_com_sc_cp)->value_handle;
-        }
+      if (err) {
+        LOG_ERR("Failed to read software revision characteristic (err %d)",
+                err);
       }
+      err = 0; // not fatal
     }
-  } else if (0 == bt_uuid_cmp(service_val->uuid, BT_UUID_BAS)) {
-    LOG_INF("BAS service found");
-
-    // the read implementation on the T800 is broken, only notify is reliable
-    // unfortunately even the notify uses nonstandard values, so we can't use
-    // the BAS client library
-    const struct bt_gatt_dm_attr *attr_battery_level =
-        bt_gatt_dm_char_by_uuid(dm, BT_UUID_BAS_BATTERY_LEVEL);
-    if (!attr_battery_level) {
-      LOG_ERR("Battery level characteristic not found");
-      bt_gatt_dm_data_release(dm);
-      return -EINVAL;
+  } else if (0 == bt_uuid_cmp(svc->uuid, BT_UUID_BAS)) {
+    if (0 == bt_uuid_cmp(chrc->uuid, BT_UUID_BAS_BATTERY_LEVEL)) {
+      LOG_INF("Battery level characteristic found");
+      gatt_subscriber_init(&subscribers[SUBCRIBER_BATTERY_LEVEL],
+                           chrc->value_handle, BT_GATT_CCC_NOTIFY,
+                           bt_gatt_notify_func_bas_battery_level, false);
     }
-
-    const struct bt_gatt_dm_attr *attr_battery_level_ccc =
-        bt_gatt_dm_desc_by_uuid(dm, attr_battery_level, BT_UUID_GATT_CCC);
-    if (!attr_battery_level_ccc) {
-      LOG_ERR("Battery level CCC descriptor not found");
-      bt_gatt_dm_data_release(dm);
-      return -EINVAL;
-    }
-
-    battery_level_sub_params.ccc_handle = attr_battery_level_ccc->handle;
-    battery_level_sub_params.value_handle =
-        bt_gatt_dm_attr_chrc_val(attr_battery_level)->value_handle;
-    battery_level_sub_params.notify = bt_gatt_notify_func_bas_battery_level;
-    battery_level_sub_params.value = BT_GATT_CCC_NOTIFY;
-
-    err = bt_gatt_subscribe(conn, &battery_level_sub_params);
-    if (err && err != -EALREADY) {
-      LOG_ERR("Failed to subscribe to characteristic (err %d)", err);
+  } else if (0 == bt_uuid_cmp(svc->uuid, BT_UUID_MESH_PROXY)) {
+    if (0 == bt_uuid_cmp(chrc->uuid, BT_UUID_SENSOR_LOCATION)) {
+      LOG_INF("Sensor location characteristic found");
+      internals_read_params.single.handle = chrc->value_handle;
+    } else if (0 == bt_uuid_cmp(chrc->uuid, BT_UUID_GATT_CPS_CPM)) {
+      last_power = UINT16_MAX; // first sample is not clipped
+      LOG_INF("CPS CPM characteristic found");
+      gatt_subscriber_init(&subscribers[SUBCRIBER_CPM], chrc->value_handle,
+                           BT_GATT_CCC_NOTIFY, bt_gatt_notify_func_cps_cpm,
+                           true);
+    } else if (0 == bt_uuid_cmp(chrc->uuid, BT_UUID_SC_CONTROL_POINT)) {
+      LOG_INF("SC Control Point characteristic found");
+      calibration_write_params.handle = chrc->value_handle;
+      gatt_subscriber_init(&subscribers[SUBCRIBER_SC_CP], chrc->value_handle,
+                           BT_GATT_CCC_NOTIFY, bt_gatt_notify_func_sc_cp, true);
     }
   }
 
-  return 0;
+  return err;
 }
 
 static void on_connected(struct bt_conn *conn) {
@@ -689,6 +626,8 @@ static void on_connected(struct bt_conn *conn) {
 
 static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
   central_conn = NULL;
+  internals_read_params.single.handle = 0;
+  calibration_write_params.handle = 0;
   LOG_INF("on_disconnected, reason: %d", reason);
 #if IS_ENABLED(CONFIG_ANT)
   ant_channel_close(bpwr_channel_config.channel_number);
@@ -722,7 +661,8 @@ const static struct central_profile central_t800_profile = {
     .name = "T800",
     .device_name_prefix = "XDS-A001-",
 
-    .on_discovery = on_discovery,
+    .on_discover_chrc = on_discover_chrc,
+
     .on_connected = on_connected,
     .on_disconnected = on_disconnected,
 

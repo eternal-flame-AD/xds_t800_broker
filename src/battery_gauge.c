@@ -11,6 +11,18 @@
 
 LOG_MODULE_REGISTER(battery_gauge, LOG_LEVEL_ERR);
 
+#define BATTERY_GAUGE_ADC_SPEC                                                 \
+  ADC_DT_SPEC_GET_BY_NAME(DT_PATH(zephyr_user), vbat)
+
+#if DT_PHA_NUM_CELLS_BY_NAME(DT_PATH(zephyr_user), io_channels, vbat) == 0
+
+int battery_gauge_setup(void) { return 0; }
+void battery_gauge_teardown(void) {}
+int16_t battery_gauge_get_mv(void) { return 0; }
+uint8_t battery_gauge_get_level(uint16_t voltage_mv) { return 100; }
+
+#else
+
 #define BATTERY_GAUGE_REGULATOR_EXISTS                                         \
   DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(vbat_pwr))
 
@@ -42,8 +54,7 @@ static _Atomic int16_t battery_gauge_samples[4] = {0};
 static int16_t next_sample = 0;
 static int64_t last_calibrated_at_ms = 0;
 
-static const struct adc_dt_spec vbat_spec =
-    ADC_DT_SPEC_GET_BY_NAME(DT_PATH(zephyr_user), vbat);
+static const struct adc_dt_spec vbat_spec = BATTERY_GAUGE_ADC_SPEC;
 
 int16_t battery_gauge_get_mv(void) {
   int16_t max = INT16_MIN;
@@ -190,3 +201,4 @@ uint8_t battery_gauge_get_level(uint16_t voltage_mv) {
 
   return level;
 }
+#endif

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "leds.h"
-#include <bluetooth/gatt_dm.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/sys/iterable_sections.h>
 
@@ -9,8 +8,10 @@ struct central_profile {
   const char *name;
   const char *device_name_prefix;
 
-  /* Called when a service is found during discovery. */
-  int (*on_discovery)(struct bt_gatt_dm *dm);
+  /* Called when a characteristic is found during discovery. */
+  int (*on_discover_chrc)(struct bt_conn *conn,
+                          const struct bt_gatt_service_val *svc,
+                          const struct bt_gatt_chrc *chrc);
 
   /* Called after the whole connection is up. */
   void (*on_connected)(struct bt_conn *conn);
@@ -26,6 +27,8 @@ struct central_profile_instance {
   bt_addr_le_t known_peer;
   uint8_t led_idx;
   struct bt_conn *conn;
+  struct bt_gatt_discover_params discover_params;
+  struct bt_gatt_discover_params discover_params_chrc;
   const struct bt_uuid *const *next_service_uuid;
   bool is_registered;
 };

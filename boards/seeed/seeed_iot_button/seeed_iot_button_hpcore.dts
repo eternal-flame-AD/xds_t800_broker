@@ -1,0 +1,153 @@
+/*
+ * Copyright (c) 2024 Mario Paja
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+
+#include <espressif/esp32c6/esp32c6.dtsi>
+#include "seeed_iot_button-pinctrl.dtsi"
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/led/worldsemi_ws2812c.h>
+#include <espressif/partitions_0x0_default.dtsi>
+#include "seeed_xiao_connector.dtsi"
+
+/ {
+	compatible = "seeed,xiao-esp32c6";
+	model = "Seeed XIAO ESP32C6 HP Core";
+
+	chosen {
+		zephyr,sram = &sramhp;
+		zephyr,console = &usb_serial;
+		zephyr,shell-uart = &usb_serial;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &slot0_partition;
+		zephyr,ieee802154 = &ieee802154;
+	};
+
+
+	vbat_pwr: vbat-pwr {
+			compatible = "regulator-fixed";
+			regulator-name = "vbat";
+			enable-gpios = <&gpio0 0 GPIO_ACTIVE_HIGH>;
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		button_0: button_0 {
+			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+			label = "User Button";
+			zephyr,code = <INPUT_KEY_0>;
+		};
+
+	};
+
+	longpress {
+		compatible = "zephyr,input-longpress";
+
+		status = "okay";
+		input-codes = <INPUT_KEY_0>;
+		short-codes = <INPUT_KEY_A>;
+		long-codes = <INPUT_KEY_B>;
+		long-delay-ms = <2000>;
+	};
+
+	leds: leds {
+		compatible = "gpio-leds";
+
+		blue_led: led_0 {
+			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
+			label = "User LED1";
+		};
+
+		red_led: led_1 {
+			gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+			label = "User LED2";
+		};
+	};
+
+	aliases {
+		led0 = &blue_led;
+		watchdog0 = &wdt0;
+		led-strip = &led_strip;
+	};
+};
+
+&flash0 {
+	reg = <0x0 DT_SIZE_M(4)>;
+	ranges = <0x0 0x0 DT_SIZE_M(4)>;
+};
+
+&trng0 {
+	status = "okay";
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&wdt0 {
+	status = "okay";
+};
+
+&usb_serial {
+	status = "okay";
+};
+
+&i2c0 {
+	clock-frequency = <I2C_BITRATE_FAST>;
+	pinctrl-0 = <&i2c0_default>;
+	pinctrl-names = "default";
+	status = "disabled";
+};
+
+&rtc_timer {
+	status = "okay";
+	wakeup-source;
+};
+
+&dma {
+	status = "okay";
+};
+
+i2s_led: &i2s {
+	dmas = <&dma 3>;
+	dma-names = "tx";
+	pinctrl-0 = <&i2s_default>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-i2s";
+
+		reg = <0>;
+		chain-length = <1>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+		supply-gpios = <&gpio0 18 GPIO_ACTIVE_HIGH>;
+		reset-delay = <500>;
+	};
+};
+
+&uart0 {
+	current-speed = <115200>;
+	pinctrl-0 = <&uart0_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&wifi {
+	status = "okay";
+};
+
+&ieee802154 {
+	status = "okay";
+};
+
+&esp32_bt_hci {
+	status = "okay";
+};

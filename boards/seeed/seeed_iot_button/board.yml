@@ -1,0 +1,6 @@
+board:
+  name: seeed_iot_button
+  full_name: SEEED IoT Button
+  vendor: seeed
+  socs:
+  - name: esp32c6
